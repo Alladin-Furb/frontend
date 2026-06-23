@@ -5,6 +5,13 @@ import "./styles.css";
 const today = new Date().toISOString().slice(0, 10);
 const currentYear = new Date().getFullYear();
 const currentMonth = new Date().getMonth() + 1;
+const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+
+function apiUrl(path) {
+  if (/^https?:\/\//i.test(path)) return path;
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return `${apiBaseUrl}${normalizedPath}`;
+}
 
 function decodeToken(token) {
   try {
@@ -17,7 +24,7 @@ function decodeToken(token) {
 }
 
 async function api(path, { token, method = "GET", body } = {}) {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method,
     headers: {
       ...(body ? { "Content-Type": "application/json" } : {}),
@@ -36,7 +43,7 @@ async function api(path, { token, method = "GET", body } = {}) {
 }
 
 async function downloadFile(path, token) {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     headers: { Authorization: `Bearer ${token}` }
   });
   if (!response.ok) {
@@ -156,10 +163,10 @@ function Login({ onLogin }) {
 function Shell({ token, claims, onLogout }) {
   const role = claims.role;
   const pages = role === "ROLE_ADMIN"
-    ? [["dashboard", "Visão geral"], ["accounts", "Contas"], ["courses", "Cursos"], ["vehicles", "Veículos"], ["attendance", "Presenças"], ["reports", "Relatórios"], ["sync", "Sincronização"]]
+    ? [["dashboard", "Visão geral"], ["accounts", "Contas"], ["courses", "Cursos"], ["vehicles", "Veículos"], ["attendance", "Presenças"], ["monitor", "Monitoramento"], ["calendar", "Calendário"], ["reports", "Relatórios"], ["sync", "Sincronização"]]
     : role === "ROLE_MOTORISTA"
-      ? [["dashboard", "Visão geral"], ["reports", "Relatórios"], ["metrics", "Indicadores"], ["routes", "Rotas"]]
-      : [["dashboard", "Minha área"], ["my-attendance", "Presença"], ["my-frequency", "Frequência"]];
+      ? [["dashboard", "Visão geral"], ["calendar", "Calendário"], ["reports", "Relatórios"], ["metrics", "Indicadores"], ["routes", "Rotas"]]
+      : [["dashboard", "Minha área"], ["my-attendance", "Presença"], ["calendar", "Calendário"], ["my-frequency", "Frequência"]];
   const [page, setPage] = useState(pages[0][0]);
   const [toast, setToast] = useState(null);
 
@@ -174,6 +181,8 @@ function Shell({ token, claims, onLogout }) {
   else if (page === "courses") content = <Courses token={token} notify={notify} />;
   else if (page === "vehicles") content = <Vehicles token={token} notify={notify} />;
   else if (page === "attendance") content = <AdminAttendance token={token} notify={notify} />;
+  else if (page === "monitor") content = <AttendanceMonitor token={token} notify={notify} />;
+  else if (page === "calendar") content = <AcademicCalendar />;
   else if (page === "reports") content = <Reports token={token} notify={notify} />;
   else if (page === "sync") content = <Sync token={token} notify={notify} />;
   else if (page === "metrics") content = <Metrics token={token} />;
@@ -201,7 +210,7 @@ function Shell({ token, claims, onLogout }) {
       <section className="main-area">
         <header className="topbar">
           <div><p className="eyebrow">Painel de controle</p><h2>{pages.find(([id]) => id === page)?.[1]}</h2></div>
-          <div className="status-pill"><span /> Serviços locais</div>
+          <div className="status-pill"><span /> {apiBaseUrl ? "Conectado ao Azure" : "Ambiente local"}</div>
         </header>
         <main className="content">{content}</main>
       </section>
@@ -388,7 +397,46 @@ function StudentAttendance({ token, claims, notify }) {
   const [status, setStatus] = useState("PRESENTE");
   const [items, setItems] = useState([]);
   const profileId = claims.profileId;
+  const locationKey = `transporte_boarding_${profileId}`;
+  const [boarding, setBoarding] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(locationKey)) || { address: "", latitude: "", longitude: "" };
+    } catch {
+      return { address: "", latitude: "", longitude: "" };
+    }
+  });
+  const [locating, setLocating] = useState(false);
   useEffect(() => { api("/api/v1/cursos", { token }).then(setCourses).catch(() => {}); }, []);
+  useEffect(() => { load(); }, []);
+
+  function saveBoarding(next) {
+    setBoarding(next);
+    localStorage.setItem(locationKey, JSON.stringify(next));
+  }
+
+  function useCurrentLocation() {
+    if (!navigator.geolocation) {
+      notify("Seu navegador não oferece geolocalização.", "error");
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        saveBoarding({
+          ...boarding,
+          latitude: coords.latitude.toFixed(6),
+          longitude: coords.longitude.toFixed(6)
+        });
+        setLocating(false);
+        notify("Localização de embarque atualizada.");
+      },
+      () => {
+        setLocating(false);
+        notify("Não foi possível obter sua localização.", "error");
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
   async function load() {
     try { setItems(await api(`/api/v1/presencas/aluno/${profileId}/periodo?dataInicio=${date}&dataFim=${date}`, { token })); }
     catch (err) { notify(err.message, "error"); }
@@ -401,7 +449,40 @@ function StudentAttendance({ token, claims, notify }) {
       load();
     } catch (err) { notify(err.message, "error"); }
   }
-  return <div className="split-layout"><Card><p className="eyebrow">Planejamento diário</p><h3>Confirmar presença</h3><form className="form-grid" onSubmit={confirm}><Field label="Curso"><select value={courseId} onChange={(e) => setCourseId(e.target.value)} required><option value="">Selecione</option>{courses.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></Field><Input label="Data" type="date" value={date} onChange={setDate} required /><Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="PRESENTE">Vou utilizar o transporte</option><option value="AUSENTE">Não utilizarei</option></select></Field><button className="button primary">Registrar</button></form></Card><Card><div className="section-heading"><div><p className="eyebrow">Consulta</p><h3>Presenças do dia</h3></div><button className="button ghost" onClick={load}>Atualizar</button></div><AttendanceList items={items} /></Card></div>;
+  const mapsUrl = boarding.latitude && boarding.longitude
+    ? `https://www.openstreetmap.org/?mlat=${boarding.latitude}&mlon=${boarding.longitude}#map=17/${boarding.latitude}/${boarding.longitude}`
+    : "";
+  return <div className="attendance-workspace">
+    <Card>
+      <p className="eyebrow">Planejamento diário</p>
+      <h3>Confirmar presença</h3>
+      <form className="form-grid" onSubmit={confirm}>
+        <Field label="Curso"><select value={courseId} onChange={(e) => setCourseId(e.target.value)} required><option value="">Selecione</option>{courses.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></Field>
+        <Input label="Data" type="date" value={date} onChange={setDate} required />
+        <Field label="Situação"><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="PRESENTE">Vou utilizar o transporte</option><option value="AUSENTE">Não utilizarei</option></select></Field>
+        <button className="button primary">Registrar</button>
+      </form>
+    </Card>
+    <Card>
+      <div className="section-heading"><div><p className="eyebrow">Embarque</p><h3>Meu ponto de encontro</h3></div><Badge tone={boarding.latitude ? "green" : "amber"}>{boarding.latitude ? "Definido" : "Pendente"}</Badge></div>
+      <div className="form-grid">
+        <Input label="Endereço ou referência" value={boarding.address} onChange={(address) => saveBoarding({ ...boarding, address })} placeholder="Ex.: Rua Antônio da Veiga, 140" />
+        <div className="coordinate-grid">
+          <Input label="Latitude" value={boarding.latitude} onChange={(latitude) => saveBoarding({ ...boarding, latitude })} placeholder="-26.919400" />
+          <Input label="Longitude" value={boarding.longitude} onChange={(longitude) => saveBoarding({ ...boarding, longitude })} placeholder="-49.066100" />
+        </div>
+        <div className="button-row">
+          <button className="button ghost" type="button" onClick={useCurrentLocation} disabled={locating}>{locating ? "Localizando..." : "Usar localização atual"}</button>
+          {mapsUrl && <a className="button link-button" href={mapsUrl} target="_blank" rel="noreferrer">Abrir no mapa</a>}
+        </div>
+        <p className="muted small-text">O ponto fica salvo neste navegador. O backend oficial ainda não possui campos de coordenadas na presença.</p>
+      </div>
+    </Card>
+    <Card>
+      <div className="section-heading"><div><p className="eyebrow">Consulta</p><h3>Presenças do dia</h3></div><button className="button ghost" onClick={load}>Atualizar</button></div>
+      <AttendanceList items={items} />
+    </Card>
+  </div>;
 }
 
 function AdminAttendance({ token, notify }) {
@@ -415,6 +496,125 @@ function AdminAttendance({ token, notify }) {
     catch (err) { notify(err.message, "error"); }
   }
   return <Card><div className="section-heading"><div><p className="eyebrow">Auditoria</p><h3>Consultar presenças</h3></div></div><form className="inline-form" onSubmit={load}><Input label="ID do perfil" type="number" value={alunoId} onChange={setAlunoId} required /><Input label="Início" type="date" value={start} onChange={setStart} /><Input label="Fim" type="date" value={end} onChange={setEnd} /><button className="button primary">Consultar</button></form><AttendanceList items={items} /></Card>;
+}
+
+function AttendanceMonitor({ token, notify }) {
+  const [alunoId, setAlunoId] = useState("");
+  const [date, setDate] = useState(today);
+  const [items, setItems] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  async function load(event) {
+    event?.preventDefault();
+    if (!alunoId) return;
+    setLoading(true);
+    try {
+      const result = await api(`/api/v1/presencas/aluno/${alunoId}/periodo?dataInicio=${date}&dataFim=${date}`, { token });
+      setItems(result);
+      setSelected(result[0] || null);
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const confirmed = items.filter((item) => item.status === "PRESENTE").length;
+  const absent = items.filter((item) => item.status === "AUSENTE" || item.status === "CANCELADO").length;
+  return <div className="monitor-page">
+    <Card>
+      <div className="monitor-header">
+        <div><p className="eyebrow">Operação diária</p><h3>Monitoramento de presença</h3><p className="muted">Consulte os registros oficiais de um aluno na data selecionada.</p></div>
+        <form className="monitor-actions" onSubmit={load}>
+          <Input label="ID do perfil" type="number" value={alunoId} onChange={setAlunoId} required />
+          <Input label="Data" type="date" value={date} onChange={setDate} />
+          <button className="button primary" disabled={loading}>{loading ? "Consultando..." : "Atualizar"}</button>
+        </form>
+      </div>
+    </Card>
+    <div className="monitor-stats">
+      <InfoCard kicker="Registros" value={items.length} label="na data" />
+      <InfoCard kicker="Confirmados" value={confirmed} label="utilizarão o transporte" />
+      <InfoCard kicker="Ausências" value={absent} label="cancelados ou ausentes" />
+      <InfoCard kicker="Van" value="—" label="telemetria não publicada" />
+    </div>
+    <div className="monitor-layout">
+      <Card>
+        <div className="section-heading"><div><p className="eyebrow">Confirmações</p><h3>Registros encontrados</h3></div></div>
+        <div className="student-list">{items.length ? items.map((item) => <button type="button" className={`student-item ${selected?.id === item.id ? "selected" : ""}`} key={item.id} onClick={() => setSelected(item)}><strong>{item.alunoNome || `Aluno #${item.alunoId}`}</strong><span>{item.cursoNome || `Curso #${item.cursoId}`}</span><Badge tone={item.status === "PRESENTE" ? "green" : "amber"}>{item.status}</Badge></button>) : <Empty text="Informe um perfil para consultar." />}</div>
+      </Card>
+      <Card>
+        <p className="eyebrow">Detalhes</p>
+        <h3>{selected ? selected.alunoNome || `Aluno #${selected.alunoId}` : "Selecione uma confirmação"}</h3>
+        {selected ? <div className="detail-grid">
+          <Detail label="Data" value={formatDate(selected.dataPresenca)} />
+          <Detail label="Situação" value={selected.status} />
+          <Detail label="Curso" value={selected.cursoNome || selected.cursoId} />
+          <Detail label="Entrada" value={formatTime(selected.horaEntrada)} />
+          <Detail label="Saída" value={formatTime(selected.horaSaida)} />
+          <Detail label="Justificativa" value={selected.justificativa || "Não informada"} />
+        </div> : <div className="tracking-placeholder"><div className="map-pin">⌖</div><p>O mapa e a localização da van dependem de endpoints que ainda não estão publicados pelo Gateway.</p></div>}
+      </Card>
+    </div>
+  </div>;
+}
+
+const holidays2026 = {
+  "2026-01-01": "Confraternização Universal",
+  "2026-04-03": "Sexta-feira Santa",
+  "2026-04-21": "Tiradentes",
+  "2026-05-01": "Dia do Trabalho",
+  "2026-09-07": "Independência do Brasil",
+  "2026-10-12": "Nossa Senhora Aparecida",
+  "2026-11-02": "Finados",
+  "2026-11-15": "Proclamação da República",
+  "2026-11-20": "Consciência Negra",
+  "2026-12-25": "Natal"
+};
+
+function AcademicCalendar() {
+  const [period, setPeriod] = useState(`${currentYear}-${String(currentMonth).padStart(2, "0")}`);
+  const [year, month] = period.split("-").map(Number);
+  const days = buildCalendar(year, month);
+  const businessDays = days.filter((day) => day.current && day.business).length;
+  const offDays = days.filter((day) => day.current && !day.business).length;
+
+  function move(delta) {
+    const next = new Date(year, month - 1 + delta, 1);
+    setPeriod(`${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`);
+  }
+
+  function exportCalendar() {
+    const lines = ["Data;Dia da semana;Dia útil;Descrição"];
+    days.filter((day) => day.current).forEach((day) => lines.push(`${day.key};${day.weekday};${day.business ? "Sim" : "Não"};${day.holiday || ""}`));
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `calendario-${period}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return <div className="calendar-page">
+    <Card>
+      <div className="calendar-toolbar">
+        <div><p className="eyebrow">Planejamento acadêmico</p><h3>Calendário de transporte</h3><p className="muted">Dias úteis, finais de semana e feriados nacionais de 2026.</p></div>
+        <div className="calendar-actions"><Input label="Período" type="month" value={period} onChange={setPeriod} /><button className="button ghost" onClick={() => setPeriod(`${currentYear}-${String(currentMonth).padStart(2, "0")}`)}>Hoje</button><button className="button primary" onClick={exportCalendar}>Exportar CSV</button></div>
+      </div>
+    </Card>
+    <div className="card-grid two calendar-summary">
+      <InfoCard kicker="Dias úteis" value={businessDays} label="operação prevista" />
+      <InfoCard kicker="Dias off" value={offDays} label="finais de semana e feriados" />
+    </div>
+    <Card>
+      <div className="calendar-title"><button className="button ghost" onClick={() => move(-1)}>← Anterior</button><h3>{new Date(year, month - 1).toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</h3><button className="button ghost" onClick={() => move(1)}>Próximo →</button></div>
+      <div className="calendar-weekdays">{["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].map((day) => <span key={day}>{day}</span>)}</div>
+      <div className="calendar-grid">{days.map((day, index) => <div key={`${day.key}-${index}`} className={`calendar-day ${!day.current ? "other" : day.business ? "business" : day.holiday ? "holiday" : "off"} ${day.key === today ? "today" : ""}`} title={day.holiday || day.weekday}><strong>{day.date.getDate()}</strong>{day.holiday && <span>{day.holiday}</span>}</div>)}</div>
+      <div className="calendar-legend"><span><i className="business" />Dia útil</span><span><i className="off" />Fim de semana</span><span><i className="holiday" />Feriado</span><span><i className="today" />Hoje</span></div>
+    </Card>
+  </div>;
 }
 
 function Reports({ token, notify }) {
@@ -559,6 +759,42 @@ function Routes() {
   return <Card><div className="empty-large"><div className="road-icon">↝</div><p className="eyebrow">Em preparação</p><h3>Serviço de rotas ainda não disponível</h3><p>A política de acesso para motorista e administrador já está preparada no Gateway.</p></div></Card>;
 }
 
+function buildCalendar(year, month) {
+  const firstWeekday = new Date(year, month - 1, 1).getDay();
+  const start = new Date(year, month - 1, 1 - firstWeekday);
+  return Array.from({ length: 42 }, (_, index) => {
+    const date = new Date(start);
+    date.setDate(start.getDate() + index);
+    const key = [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0")
+    ].join("-");
+    const holiday = holidays2026[key];
+    const weekend = date.getDay() === 0 || date.getDay() === 6;
+    return {
+      date,
+      key,
+      holiday,
+      current: date.getMonth() === month - 1,
+      business: !weekend && !holiday,
+      weekday: date.toLocaleDateString("pt-BR", { weekday: "long" })
+    };
+  });
+}
+
+function formatDate(value) {
+  if (!value) return "—";
+  const [year, month, day] = String(value).slice(0, 10).split("-");
+  return year && month && day ? `${day}/${month}/${year}` : value;
+}
+
+function formatTime(value) {
+  if (!value) return "—";
+  const match = String(value).match(/T(\d{2}:\d{2})/);
+  return match?.[1] || String(value).slice(0, 5);
+}
+
 function CrudPage({ title, items, render, children }) {
   return <div className="split-layout"><Card><p className="eyebrow">Cadastro</p><h3>Novo {title.toLowerCase().slice(0, -1)}</h3>{children}</Card><Card><div className="section-heading"><div><p className="eyebrow">Registros</p><h3>{title}</h3></div><span className="count">{items.length}</span></div><div className="list">{items.length ? items.map((item) => <div className="list-row" key={item.id}><div className="status-icon">{item.id}</div><div>{render(item)}</div></div>) : <Empty text="Nenhum registro encontrado." />}</div></Card></div>;
 }
@@ -573,6 +809,7 @@ function Hero({ title, text, action, onAction }) {
 
 function Card({ children }) { return <section className="card">{children}</section>; }
 function InfoCard({ kicker, value, label }) { return <Card><p className="eyebrow">{kicker}</p><div className="big-number">{value}</div><p className="muted">{label}</p></Card>; }
+function Detail({ label, value }) { return <div className="detail-item"><span>{label}</span><strong>{value ?? "—"}</strong></div>; }
 function Field({ label, children }) { return <label className="field"><span>{label}</span>{children}</label>; }
 function Input({ label, onChange, ...props }) { return <Field label={label}><input {...props} onChange={(e) => onChange(e.target.value)} /></Field>; }
 function Badge({ children, tone = "blue" }) { return <span className={`badge ${tone}`}>{children}</span>; }
