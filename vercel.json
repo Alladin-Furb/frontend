@@ -1,0 +1,29 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://api-gateway.gentlemushroom-414bf899.brazilsouth.azurecontainerapps.io/api/:path*"
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "https://api-gateway.gentlemushroom-414bf899.brazilsouth.azurecontainerapps.io/admin/:path*"
+    },
+    {
+      "source": "/alunos/:path*",
+      "destination": "https://api-gateway.gentlemushroom-414bf899.brazilsouth.azurecontainerapps.io/alunos/:path*"
+    },
+    {
+      "source": "/motoristas/:path*",
+      "destination": "https://api-gateway.gentlemushroom-414bf899.brazilsouth.azurecontainerapps.io/motoristas/:path*"
+    },
+    {
+      "source": "/veiculos/:path*",
+      "destination": "https://api-gateway.gentlemushroom-414bf899.brazilsouth.azurecontainerapps.io/veiculos/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

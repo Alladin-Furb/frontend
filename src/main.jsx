@@ -210,7 +210,7 @@ function Shell({ token, claims, onLogout }) {
       <section className="main-area">
         <header className="topbar">
           <div><p className="eyebrow">Painel de controle</p><h2>{pages.find(([id]) => id === page)?.[1]}</h2></div>
-          <div className="status-pill"><span /> {apiBaseUrl ? "Conectado ao Azure" : "Ambiente local"}</div>
+          <div className="status-pill"><span /> Gateway conectado</div>
         </header>
         <main className="content">{content}</main>
       </section>
