@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 3000,
       proxy: {
-        "/api": { target: proxyTarget, changeOrigin: true, secure: true },
+        "/api": { target: proxyTarget, changeOrigin: true, secure: true, ws: true },
         "/admin": { target: proxyTarget, changeOrigin: true, secure: true },
         "/alunos": { target: proxyTarget, changeOrigin: true, secure: true },
         "/motoristas": { target: proxyTarget, changeOrigin: true, secure: true },
