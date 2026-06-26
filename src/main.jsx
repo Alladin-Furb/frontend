@@ -34,13 +34,19 @@ function validateCNH(value) {
   return dig1 === Number(cnh[9]) && dig2 === Number(cnh[10]);
 }
 
+const geocodeCache = new Map();
 async function geocodeAddress(query) {
+  const key = (query || "").trim().toLowerCase();
+  if (!key) throw new Error("Informe um endereço.");
+  if (geocodeCache.has(key)) return geocodeCache.get(key);
   const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`;
   const response = await fetch(url, { headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error("Falha ao consultar o endereço.");
   const data = await response.json();
   if (!data.length) throw new Error("Endereço não encontrado.");
-  return { lat: Number(data[0].lat), lng: Number(data[0].lon), label: data[0].display_name };
+  const result = { lat: Number(data[0].lat), lng: Number(data[0].lon), label: data[0].display_name };
+  geocodeCache.set(key, result);
+  return result;
 }
 
 function mapDot(color, label) {
@@ -691,6 +697,16 @@ function Courses({ token, claims, notify }) {
     );
   }
 
+  async function geocodeDestino(form) {
+    if (!form.enderecoDestino?.trim()) return {};
+    try {
+      const geo = await geocodeAddress([form.enderecoDestino, form.cidade].filter(Boolean).join(", "));
+      return { destinoLatitude: geo.lat, destinoLongitude: geo.lng };
+    } catch {
+      return {};
+    }
+  }
+
   if (selected) {
     const atual = items.find((c) => c.id === selected.id) || selected;
     return <ViagemDetail token={token} claims={claims} notify={notify} viagem={atual} onBack={() => { setSelected(null); reload(); }} />;
@@ -717,8 +733,8 @@ function Courses({ token, claims, notify }) {
       describe={(c) => `a viagem "${c.nome || "sem nome"}"`}
       renderItem={(c) => <><strong>{c.nome}</strong><span>{[c.codigo, c.cidade, c.periodo].filter(Boolean).join(" · ")} · {c.dataInicio || "?"} a {c.dataFim || "?"} · {(c.dias || []).length} dia(s) úteis</span></>}
       renderFields={renderFields}
-      createItem={(body) => api("/api/v1/viagens", { token, method: "POST", body })}
-      updateItem={(id, body) => api(`/api/v1/viagens/${id}`, { token, method: "PUT", body })}
+      createItem={async (body) => api("/api/v1/viagens", { token, method: "POST", body: { ...body, ...(await geocodeDestino(body)) } })}
+      updateItem={async (id, body) => api(`/api/v1/viagens/${id}`, { token, method: "PUT", body: { ...body, ...(await geocodeDestino(body)) } })}
       deleteItem={(id) => api(`/api/v1/viagens/${id}`, { token, method: "DELETE" })}
       reload={reload}
       notify={notify}
@@ -751,7 +767,9 @@ function ViagemDetail({ token, claims, notify, viagem, onBack }) {
     setGerando(true);
     try {
       let destino = { lat: FURB.lat, lng: FURB.lng, nome: viagem.enderecoDestino || FURB.nome };
-      if (viagem.enderecoDestino) {
+      if (viagem.destinoLatitude != null && viagem.destinoLongitude != null) {
+        destino = { lat: viagem.destinoLatitude, lng: viagem.destinoLongitude, nome: viagem.enderecoDestino || FURB.nome };
+      } else if (viagem.enderecoDestino) {
         try {
           const geo = await geocodeAddress([viagem.enderecoDestino, viagem.cidade].filter(Boolean).join(", "));
           destino = { lat: geo.lat, lng: geo.lng, nome: viagem.enderecoDestino };
