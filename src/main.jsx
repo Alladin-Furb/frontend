@@ -300,7 +300,7 @@ function Login({ onLogin }) {
 function Shell({ token, claims, onLogout }) {
   const role = claims.role;
   const pages = role === "ROLE_ADMIN"
-    ? [["dashboard", "Visão geral"], ["accounts", "Contas"], ["courses", "Viagens"], ["vehicles", "Veículos"], ["attendance", "Presenças"], ["monitor", "Monitoramento"], ["calendar", "Calendário"], ["reports", "Relatórios"]]
+    ? [["dashboard", "Visão geral"], ["accounts", "Contas"], ["courses", "Viagens"], ["vehicles", "Veículos"], ["attendance", "Presenças"], ["calendar", "Calendário"], ["reports", "Relatórios"]]
     : role === "ROLE_MOTORISTA"
       ? [["dashboard", "Visão geral"], ["calendar", "Calendário"], ["reports", "Relatórios"], ["metrics", "Indicadores"], ["routes", "Rotas"]]
       : [["dashboard", "Minha área"], ["my-attendance", "Viagens"], ["calendar", "Calendário"], ["my-frequency", "Frequência"]];
@@ -318,7 +318,6 @@ function Shell({ token, claims, onLogout }) {
   else if (page === "courses") content = <Courses token={token} claims={claims} notify={notify} />;
   else if (page === "vehicles") content = <Vehicles token={token} notify={notify} />;
   else if (page === "attendance") content = <AdminAttendance token={token} notify={notify} setPage={setPage} />;
-  else if (page === "monitor") content = <RouteMonitor token={token} claims={claims} notify={notify} />;
   else if (page === "calendar") content = <AcademicCalendar />;
   else if (page === "reports") content = <Reports token={token} notify={notify} />;
   else if (page === "metrics") content = <Metrics token={token} />;
@@ -1283,12 +1282,26 @@ function RouteMonitor({ token, claims, notify }) {
   const [van, setVan] = useState(null);
   const [conn, setConn] = useState("desconectado");
   const [loading, setLoading] = useState(false);
+  const [vehiclesError, setVehiclesError] = useState(false);
   const connRef = useRef(null);
 
   useEffect(() => {
     api("/api/v1/viagens", { token }).then((d) => setCourses(Array.isArray(d) ? d : [])).catch(() => {});
-    api("/veiculos", { token }).then((d) => setVehicles(Array.isArray(d) ? d : [])).catch(() => {});
+    api("/veiculos", { token })
+      .then((d) => { setVehicles(Array.isArray(d) ? d : []); setVehiclesError(false); })
+      .catch((err) => { setVehicles([]); setVehiclesError(true); notify(`Não foi possível carregar os veículos cadastrados: ${err.message}`, "error"); });
   }, []);
+
+  // Localiza o veículo pela placa, diferenciando "lista vazia/falhou" de "placa não cadastrada".
+  function localizarVeiculo() {
+    const veiculo = vehicles.find((v) => v.placa === normalizePlaca(form.placa));
+    if (veiculo) return veiculo;
+    if (vehiclesError || vehicles.length === 0)
+      notify("Não há veículos carregados. Verifique se o serviço de cadastro está disponível e se há veículos cadastrados.", "error");
+    else
+      notify("Placa não encontrada entre os veículos cadastrados.", "error");
+    return null;
+  }
 
   const rotaId = rota?.id ?? null;
 
@@ -1324,8 +1337,8 @@ function RouteMonitor({ token, claims, notify }) {
 
   async function gerar(event) {
     event.preventDefault();
-    const veiculo = vehicles.find((v) => v.placa === normalizePlaca(form.placa));
-    if (!veiculo) { notify("Informe a placa de um veículo cadastrado.", "error"); return; }
+    const veiculo = localizarVeiculo();
+    if (!veiculo) return;
     setLoading(true);
     try {
       let destinoLatitude = Number(form.destinoLatitude);
@@ -1368,8 +1381,8 @@ function RouteMonitor({ token, claims, notify }) {
   }
 
   async function carregarAtual() {
-    const veiculo = vehicles.find((v) => v.placa === normalizePlaca(form.placa));
-    if (!veiculo) { notify("Informe a placa de um veículo cadastrado.", "error"); return; }
+    const veiculo = localizarVeiculo();
+    if (!veiculo) return;
     try {
       const result = await api(`/api/rotas/motorista/atual?veiculoId=${veiculo.id}`, { token });
       setVan(null);
@@ -1404,12 +1417,10 @@ function RouteMonitor({ token, claims, notify }) {
   return <div className="monitor-page">
     <Card>
       <div className="monitor-header">
-        <div><p className="eyebrow">Tempo real</p><h3>Monitoramento de rota</h3><p className="muted">Gere a rota com os alunos que confirmaram a viagem e acompanhe a van no mapa ao vivo.</p></div>
-        <form className="monitor-actions" onSubmit={gerar}>
-          <Field label="Viagem"><select value={form.cursoId} onChange={(e) => setForm({ ...form, cursoId: e.target.value })}><option value="">Todas</option>{courses.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></Field>
+        <div><p className="eyebrow">Tempo real</p><h3>Minha rota</h3><p className="muted">Informe a placa do seu veículo e carregue a rota gerada para hoje. Acompanhe as paradas e publique sua posição ao vivo.</p></div>
+        <form className="monitor-actions" onSubmit={(e) => { e.preventDefault(); carregarAtual(); }}>
           <Field label="Placa do veículo"><input value={form.placa} onChange={(e) => setForm({ ...form, placa: normalizePlaca(e.target.value) })} list="placas-veiculos" placeholder="ABC1D23" required /><datalist id="placas-veiculos">{vehicles.map((v) => <option key={v.id} value={v.placa}>{[v.marca, v.modelo].filter(Boolean).join(" ")}</option>)}</datalist></Field>
-          <button className="button primary" disabled={loading}>{loading ? "Gerando..." : "Gerar e acompanhar rota"}</button>
-          <button className="button ghost" type="button" onClick={carregarAtual}>Carregar rota atual</button>
+          <button className="button primary">Carregar rota atual</button>
         </form>
       </div>
     </Card>
