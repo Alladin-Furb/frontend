@@ -1201,11 +1201,10 @@ function StudentTrips({ token, claims, notify }) {
         </div>
         {minhaParada && <p className="muted small-text">Você é a parada {(minhaParada.ordem ?? 0) + 1} da sua rota.</p>}
         <div className="section-heading" style={{ marginTop: 14 }}><div><p className="eyebrow">Confirmar presença</p><h4>Próximos dias (até 7 dias)</h4></div></div>
-        {!v.rota
-          ? <Empty text="Aguarde a geração da rota para confirmar sua presença." />
-          : diasConfirmaveis.length
-            ? <div className="chips">{diasConfirmaveis.map((d) => <button key={d} type="button" className="button ghost small" onClick={() => confirmarPresenca(v, d)}>Confirmar {formatDate(d)}</button>)}</div>
-            : <Empty text="Nenhum dia para confirmar nos próximos 7 dias." />}
+        <p className="muted small-text">Confirme sua presença para que a equipe gere a rota com os alunos do dia.</p>
+        {diasConfirmaveis.length
+          ? <div className="chips">{diasConfirmaveis.map((d) => <button key={d} type="button" className="button ghost small" onClick={() => confirmarPresenca(v, d)}>Confirmar {formatDate(d)}</button>)}</div>
+          : <Empty text="Nenhum dia para confirmar nos próximos 7 dias." />}
       </Card>;
     })}
   </div>;
